@@ -26,6 +26,9 @@ scfm
 ====
 ``scfm`` is a Python library to perform molQTL fine-mapping across multiple cell types in single cell data.
 
+.. image:: docs/_static/scfm-model-overview.png
+    :alt: SCFM model overview showing the sum of single effects and inference of credible sets and cell-type activity.
+
 
 |Installation|_ | |Example|_ | |Notes|_ | |Version|_ | |Support|_ | |Other Software|_
 
