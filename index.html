@@ -23,12 +23,12 @@ pre,code{font:13.4px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;backgro
 <p><strong>Variant fine-mapping.</strong> <a href="#api--finemap"><code>finemap</code></a> reports posterior inclusion probabilities (PIPs) for individual variants and credible sets for the underlying signals.</p>
 <p><strong>Cell-type activity.</strong> For each effect with a retained credible set, <a href="#api--active-cell-types"><code>active_cell_types</code></a> uses the fitted effect covariance to identify active cell types. The resulting pattern shows whether the effect is shared across all cell types, shared by a subset, or specific to one.</p>
 <h2 id="index--installation">Installation</h2>
-<p>Install scFM from GitHub in a fresh Python environment. The package specifies Python 3.9 or later. We tested the source with Python 3.10 and JAX 0.5.0.</p>
-<pre><code class="language-bash">git<span class="w"> </span>clone<span class="w"> </span>https://github.com/mancusolab/scfm.git
-<span class="nb">cd</span><span class="w"> </span>scfm
-python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements.txt<span class="w"> </span>.
+<p>In an existing <a href="https://docs.astral.sh/uv/">uv</a> project, install scFM from GitHub with Python 3.9 or later.</p>
+<pre><code class="language-bash">uv add git+https://github.com/mancusolab/scfm.git
 </code></pre>
-<p class="aside">The repository’s <a href="https://github.com/mancusolab/scfm/blob/b5358ff6bea9e3c589ab84872083f6ffe8a51e6a/requirements.txt">requirements file</a> includes pandas, which the inference module imports.</p>
+<p>The distribution is named <code>scfm-qtl</code>. Use <code>scfm</code> in Python.</p>
+<pre><code class="language-python">from scfm.infer import finemap, active_cell_types
+</code></pre>
 <h2 id="index--tutorials">Tutorials</h2><h2 id="index--support">Support</h2>
 <p>Report bugs in the <a href="https://github.com/mancusolab/scfm/issues">issue tracker</a> or contact <a href="mailto:crui@usc.edu">Camellia Rui</a> and <a href="mailto:nmancuso@usc.edu">Nicholas Mancuso</a>. See <a href="#cite">citation guidance</a> and the <a href="#license">MIT license</a>.</p>
 <h2 id="index--other-software">Other software</h2>
