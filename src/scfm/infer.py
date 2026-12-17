@@ -23,7 +23,7 @@ from .params import PosteriorParams, PriorParams
 # because jax_enable_x64 must be set before any array is created).
 #   SCFM_X64=1 (default) -> float64 + "highest" matmul precision (accurate, slower).
 #   SCFM_X64=0           -> float32 + "high" matmul precision (>=~2x faster, esp. on GPU;
-#                           may slightly change PIP/CS/LFSR — benchmark before relying on it).
+#                           may slightly change PIPs, credible sets and activity calls).
 #   SCFM_MATMUL_PRECISION overrides the matmul precision explicitly if set.
 import os as _os
 
@@ -33,6 +33,9 @@ _SCFM_MATMUL_PRECISION = _os.environ.get(
 )
 jax.config.update("jax_enable_x64", _SCFM_ENABLE_X64)
 jax.config.update("jax_default_matmul_precision", _SCFM_MATMUL_PRECISION)
+
+
+_NULL_VARIANCE_CUTOFF = 1e-15
 
 
 class _LResult(NamedTuple):
@@ -45,18 +48,22 @@ class _LResult(NamedTuple):
 
 class SCFMResult(NamedTuple):
     """
-    priors: the final prior parameter for the inference
-    posteriors: the final posterior parameter for the inference
+    prior: the final prior parameter for the inference
+    post: the final posterior parameter for the inference
     pip_all: the PIP for each SNP across L credible sets
     pip_cs: the PIP across credible sets that are not pruned
-    cs: the credile sets output after filtering on purity
+    cs: the credible sets output after filtering on purity
     alphas: the full credible sets before filtering on purity
     elbo: the final ELBO
     elbo_increase: A boolean to indicate whether ELBO increases during the optimizations
-    l_order: the orginal order that scfm infers
-    lfsr: the local false sign rate at each SNP for each cell type
-    snp_lfsr: the local false sign rate at SNP for each cell type in CS
-    cs_lfsr: the local false sign rate for each CS 
+    l_order: the original order that scfm infers
+    p_i: normalized cell-type loadings for each effect, shape (m, k)
+    active_cell_types: boolean activity calls, shape (m, k)
+
+    m counts effects after covariance filtering and k counts cell types.
+    Rows follow prior.var_b after reordering and covariance filtering.
+    Row j corresponds to CSIndex j + 1. Columns follow Y. Null effects and
+    effects without a retained credible set have NaN loadings and no calls.
     """
 
     prior: PriorParams
@@ -68,9 +75,8 @@ class SCFMResult(NamedTuple):
     elbo: Array
     elbo_increase: bool
     l_order: Array
-    lfsr: Array
-    snp_lfsr: pd.DataFrame
-    cs_lfsr: pd.DataFrame
+    p_i: np.ndarray
+    active_cell_types: np.ndarray
 
 
 @jax.jit
@@ -519,20 +525,6 @@ def make_cs(
     return cs, full_alphas, pip_all, pip_cs
 
 
-# Define calculate lsfr
-@jax.jit
-def _compute_clfsr(post: PosteriorParams) -> Array:
-    # pull marginal posterior SDs
-    posterior_std = jnp.sqrt(jnp.diagonal(post.var_b, axis1=-2, axis2=-1))
-
-    # calculate negative probabilities
-    cdf = stats.norm.cdf(0.0, loc=post.mean_b, scale=posterior_std)
-    sf = stats.norm.sf(0.0, loc=post.mean_b, scale=posterior_std)
-
-    # 1 - max(p, 1 - p) == min(p, 1 - p)
-    return jnp.minimum(sf, cdf)
-
-
 def active_cell_types(prior_var_b: ArrayLike, threshold: float = None) -> Tuple[np.ndarray, np.ndarray]:
     """
     Identify the cell types in which each effect is active.
@@ -551,6 +543,10 @@ def active_cell_types(prior_var_b: ArrayLike, threshold: float = None) -> Tuple[
     Returns:
         p: Loadings p_i, shape (L, k); each row sums to one.
         active: Boolean array, shape (L, k); True where the cell type is active.
+
+    For a fitted model, use result.p_i and result.active_cell_types to
+    automatically mask null and unretained effects. This standalone helper
+    operates on all input matrices.
 
     The loadings only describe effects that carry signal. An effect removed by the
     null check has V_l = eps * I, whose leading eigenvector is arbitrary, so read the
@@ -572,6 +568,23 @@ def active_cell_types(prior_var_b: ArrayLike, threshold: float = None) -> Tuple[
     p = np.divide(p, total, out=np.zeros_like(p), where=total > 0)
 
     return p, p >= threshold
+
+
+def _fit_activity(var_b: ArrayLike, cs: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
+    """Keep one row per fitted effect, including gaps in the retained CS IDs."""
+    cov = np.asarray(var_b)
+    m, k, _ = cov.shape
+    p_i = np.full((m, k), np.nan)
+    active = np.zeros((m, k), dtype=bool)
+
+    # A null effect can pass purity (e.g. a single SNP). Its covariance is
+    # epsilon * I, so the leading eigenvector cannot identify a cell type.
+    rows = cs["CSIndex"].unique().astype(int) - 1
+    max_diag = np.diagonal(cov, axis1=-2, axis2=-1).max(axis=1)
+    rows = rows[max_diag[rows] >= _NULL_VARIANCE_CUTOFF]
+    if rows.size:
+        p_i[rows], active[rows] = active_cell_types(cov[rows])
+    return p_i, active
 
 
 # Function to check if precompilation has been done
@@ -657,7 +670,7 @@ def finemap(
     check_null_threshold: float = 0,
     check_null_method: str = "per_effect_lbf",
     verbose: bool = False,
-):
+) -> SCFMResult:
     """
     Perform fine-mapping inference using SCFM
 
@@ -695,7 +708,10 @@ def finemap(
                  off is meaningfully faster for many-iteration runs.
 
     Returns:
-        SCFMResult containing posterior estimates and credible sets
+        SCFMResult containing posterior estimates, credible sets and cell-type
+        activity. For each retained non-null effect, p_i contains normalized
+        squared leading eigenvector entries and active_cell_types marks
+        entries at or above 1 / (2 * k). Other rows contain NaN and False.
     """
     # Handle precompilation (turned on by default)
     if precompile:
@@ -747,7 +763,7 @@ def finemap(
         if check_null_threshold is not None:
             # max diagonal of each effect's prior covariance -> (L,), one sync.
             max_diag = jnp.max(jnp.diagonal(prior.var_b, axis1=-2, axis2=-1), axis=1)
-            already_dead = max_diag < 1e-15
+            already_dead = max_diag < _NULL_VARIANCE_CUTOFF
 
             if check_null_method == "per_effect_lbf":
                 # Per-effect metric is independent across effects, so the whole L-vector
@@ -877,42 +893,17 @@ def finemap(
     if verbose:
         print(f"Credible set computation time: {cs_time:.4f}s")
 
-    # Calculate LFSR (local false sign rate)
-    lfsr_start = time.time()
-    
-    # Compute LFSR for all SNPs and traits
-    clfsr = _compute_clfsr(post)
-    min_lfsr = jnp.min(1.0 - post.prob[:, :, jnp.newaxis] * (1.0 - clfsr), axis=0)
-
-    # Create SNP-level LFSR results
-    if not cs.empty:
-        # Process LFSR for SNPs in credible sets
-        snp_lfsr = pd.DataFrame({"SNPIndex": cs["SNPIndex"].unique()})
-        snp_indices = snp_lfsr["SNPIndex"].to_numpy()
-        matched_rows = min_lfsr[jnp.asarray(snp_indices)]
-        column_names = [f"celltype{i}" for i in range(1, k + 1)]
-        matched_rows_df = pd.DataFrame(matched_rows, columns=column_names)
-        snp_lfsr = pd.concat([snp_lfsr, matched_rows_df], axis=1)
-        
-        # Compute credible set level LFSR
-        cs_lfsr_tmp = pd.merge(cs, snp_lfsr, on="SNPIndex")
-        weighted_cols = []
-        for celltype in column_names:
-            cs_lfsr_tmp[f"weighted_{celltype}"] = cs_lfsr_tmp["alpha"] * cs_lfsr_tmp[celltype]
-            weighted_cols.append(f"weighted_{celltype}")
-            
-        # Group by credible set
-        cs_lfsr = cs_lfsr_tmp.groupby("CSIndex")[weighted_cols].sum()
-        cs_lfsr = cs_lfsr.rename(columns=lambda col: col.replace("weighted_", ""))
-        cs_lfsr.reset_index(inplace=True)
-    else:
-        # Handle case with no credible sets
-        snp_lfsr = pd.DataFrame(columns=["SNPIndex"] + [f"celltype{i}" for i in range(1, k + 1)])
-        cs_lfsr = pd.DataFrame(columns=["CSIndex"] + [f"celltype{i}" for i in range(1, k + 1)])
-    
-    lfsr_time = time.time() - lfsr_start
-    if verbose:
-        print(f"LFSR computation time: {lfsr_time:.4f}s")
-    
-    # Return final results    
-    return SCFMResult(prior, post, pip_all, pip_cs, cs, full_alphas, elbo, elbo_increase, l_order, min_lfsr, snp_lfsr, cs_lfsr)
+    p_i, active = _fit_activity(prior.var_b, cs)
+    return SCFMResult(
+        prior=prior,
+        post=post,
+        pip_all=pip_all,
+        pip_cs=pip_cs,
+        cs=cs,
+        alphas=full_alphas,
+        elbo=elbo,
+        elbo_increase=elbo_increase,
+        l_order=l_order,
+        p_i=p_i,
+        active_cell_types=active,
+    )

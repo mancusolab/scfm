@@ -23,10 +23,10 @@ What scFM reports
 * **Variant fine-mapping.** ``finemap`` estimates posterior inclusion
   probabilities (PIPs) for individual variants and constructs credible sets
   for the underlying signals.
-* **Cell-type activity.** For each effect with a retained credible set,
-  ``active_cell_types`` uses the fitted effect covariance to calculate
-  cell-type loadings and identify active cell types. An effect can be shared
-  across all cell types, shared by a subset, or specific to one.
+* **Cell-type activity.** For each non-null effect with a retained credible
+  set, ``finemap`` returns normalized cell-type loadings (``fit.p_i``) and
+  a Boolean mask (``fit.active_cell_types``). A cell type is active when
+  its loading is at least 1/(2k), where k is the number of cell types.
 
 Installation
 ------------
@@ -43,10 +43,24 @@ The `scfm-qtl <https://pypi.org/project/scfm-qtl/>`_ package uses the import nam
 
 .. code-block:: python
 
-   from scfm.infer import finemap, active_cell_types
+   from scfm.infer import finemap
 
-For each gene, prepare a donor-by-variant genotype matrix and a donor-by-cell-type
-expression matrix with donors in the same order. See the
+For each gene, use a donor-by-variant genotype matrix ``X`` and a
+donor-by-cell-type expression matrix ``Y`` with donors in the same order.
+Set ``L`` to the number of effects to model.
+
+.. code-block:: python
+
+   fit = finemap(Y=Y, X=X, L=L)
+   loadings = fit.p_i
+   active = fit.active_cell_types
+
+Both arrays follow the column order of ``Y``. For a credible set with ID
+``CSIndex``, use row ``CSIndex - 1``. Null effects and effects without a
+retained set have ``NaN`` loadings and all activity flags set to ``False``.
+Use named fields when upgrading from 0.1.0 because the result tuple has changed.
+
+See the
 `finemap reference <https://mancusolab.github.io/scfm/#api--finemap>`_ for input
 dimensions and model parameters, and the
 `fit diagnostics <https://mancusolab.github.io/scfm/#api--fit-diagnostics>`_

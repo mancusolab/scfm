@@ -29,7 +29,6 @@ from .infer import (
     _fit_model,
     _compute_elbo,
     _reorder_l,
-    _compute_clfsr,
     make_pip,
 )
 from .params import PriorParams, PosteriorParams
@@ -148,9 +147,6 @@ def precompile_scfm(force: bool = False) -> bool:
         
         print("  Compiling _reorder_l...")
         _ = _reorder_l(dummy_prior, dummy_post)
-        
-        print("  Compiling _compute_clfsr...")
-        _ = _compute_clfsr(dummy_post)
         
         print("  Compiling make_pip...")
         _ = make_pip(dummy_post.prob)
