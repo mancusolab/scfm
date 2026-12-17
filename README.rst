@@ -17,13 +17,13 @@ vary across cell types.
 .. image:: https://raw.githubusercontent.com/mancusolab/scfm/main/docs/_static/scfm-model-overview.png
    :alt: scFM models expression as a sum of single effects and identifies credible sets and active cell types.
 
-What scFM reports
+What scFM outputs
 -----------------
 
-* **Variant fine-mapping.** ``finemap`` estimates posterior inclusion
+* **eQTL fine-mapping.** ``finemap`` estimates posterior inclusion
   probabilities (PIPs) for individual variants and constructs credible sets
   for the underlying signals.
-* **Cell-type activity.** For each non-null effect with a retained credible
+* **active cell type.** For each non-null effect with a retained credible
   set, ``finemap`` returns normalized cell-type loadings (``fit.p_i``) and
   a Boolean mask (``fit.active_cell_types``). A cell type is active when
   its loading is at least 1/(2k), where k is the number of cell types.
