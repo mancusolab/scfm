@@ -1,6 +1,7 @@
 from functools import partial
 from typing import NamedTuple, Tuple
 
+import numpy as np
 import pandas as pd
 
 import jax
@@ -18,8 +19,20 @@ from .divergences import kl_single_effect
 from .params import PosteriorParams, PriorParams
 
 
-jax.config.update("jax_enable_x64", True)
-jax.config.update("jax_default_matmul_precision", "highest")
+# Numerical precision is configurable via environment variables (read once at import,
+# because jax_enable_x64 must be set before any array is created).
+#   SCFM_X64=1 (default) -> float64 + "highest" matmul precision (accurate, slower).
+#   SCFM_X64=0           -> float32 + "high" matmul precision (>=~2x faster, esp. on GPU;
+#                           may slightly change PIP/CS/LFSR — benchmark before relying on it).
+#   SCFM_MATMUL_PRECISION overrides the matmul precision explicitly if set.
+import os as _os
+
+_SCFM_ENABLE_X64 = _os.environ.get("SCFM_X64", "1").strip().lower() not in ("0", "false", "no", "")
+_SCFM_MATMUL_PRECISION = _os.environ.get(
+    "SCFM_MATMUL_PRECISION", "highest" if _SCFM_ENABLE_X64 else "high"
+)
+jax.config.update("jax_enable_x64", _SCFM_ENABLE_X64)
+jax.config.update("jax_default_matmul_precision", _SCFM_MATMUL_PRECISION)
 
 
 class _LResult(NamedTuple):
@@ -241,21 +254,49 @@ def _compute_elbo(Y: Array, X: Array, post: PosteriorParams, prior: PriorParams)
     return cur_elbo
 
 
-@partial(jax.jit, static_argnums=(0,))
-def _fit_lth_effect(l_index: int, params: _LResult) -> _LResult:
+def _fit_lth_effect(l_index, params: _LResult) -> _LResult:
+    # `l_index` is the traced fori_loop index (not static), so dynamic indexing is used.
+    # This body performs the same two-step SER update as two `_update_lth_params` calls
+    # (update the prior from the current posterior, then the posterior from the new prior),
+    # but computes the prior-independent terms (XtX, resid_prec, rTXSigInv, base) only once.
     resid, X, Y, post, prior = params
+    n, k = resid.shape
 
     # Add back the contribution of the l-th effect to get the current residual
     resid_l = resid + X @ (post.mean_b[l_index, :, :] * post.prob[l_index, :, jnp.newaxis])
 
-    # Update prior parameters for the l-th effect
-    prior, _ = _update_lth_params(resid_l, X, post, prior, l_index)
+    # Terms shared across both update steps (independent of prior.var_b[l_index])
+    XtX = jnp.sum(X * X, axis=0)                       # (p,)
+    resid_prec = jnpla.inv(prior.resid_var)           # (k,k)
+    rTXSigInv = (resid_prec @ resid_l.T) @ X          # (k,p)
+    base = resid_prec * XtX[:, jnp.newaxis, jnp.newaxis]  # (p,k,k)
+    zero_k = jnp.zeros(k)
 
-    # Update posterior parameters for the l-th effect using the updated prior
-    _, post = _update_lth_params(resid_l, X, post, prior, l_index)
+    def _ser(prior_prec):
+        post_cov = jnpla.inv(base + prior_prec)                         # (p,k,k)
+        post_mean = jnp.einsum("pkq,qp->pk", post_cov, rTXSigInv)       # (p,k)
+        alpha = jax.nn.softmax(
+            jnp.log(prior.prob) - stats.multivariate_normal.logpdf(post_mean, zero_k, post_cov)
+        )                                                              # (p,)
+        return post_cov, post_mean, alpha
+
+    # Step 1: update the prior effect covariance from the current posterior
+    post_cov1, post_mean1, alpha1 = _ser(jnpla.inv(prior.var_b[l_index]))
+    post_mean_sq = jnp.einsum("pk,pq->pkq", post_mean1, post_mean1) + post_cov1  # (p,k,k)
+    new_var_b = jnp.einsum("p,pkq->kq", alpha1, post_mean_sq)                    # (k,k)
+
+    # Step 2: update the posterior using the new prior
+    post_cov2, post_mean2, alpha2 = _ser(jnpla.inv(new_var_b))
+
+    prior = prior._replace(var_b=prior.var_b.at[l_index].set(new_var_b))
+    post = PosteriorParams(
+        prob=post.prob.at[l_index].set(alpha2),
+        mean_b=post.mean_b.at[l_index, :, :].set(post_mean2),
+        var_b=post.var_b.at[l_index].set(post_cov2),
+    )
 
     # Update residual for next effect by subtracting the contribution of the current effect
-    resid = resid_l - X @ (post.mean_b[l_index, :, :] * post.prob[l_index, :, jnp.newaxis])
+    resid = resid_l - X @ (post_mean2 * alpha2[:, jnp.newaxis])
 
     return _LResult(resid, X, Y, post, prior)
 
@@ -453,9 +494,10 @@ def make_cs(
         cs_indices = jnp.array(cs['CSIndex'].unique().astype(int) - 1)
         pip_cs = make_pip(alpha[cs_indices]) if len(cs_indices) > 0 else jnp.zeros_like(pip_all)
         
-        # Add PIPs to credible sets
-        cs['pip_all'] = cs['SNPIndex'].map(lambda idx: pip_all[idx])
-        cs['pip_cs'] = cs['SNPIndex'].map(lambda idx: pip_cs[idx])
+        # Add PIPs to credible sets (single gather instead of per-row device indexing)
+        cs_snp_idx = jnp.asarray(cs['SNPIndex'].to_numpy())
+        cs['pip_all'] = np.asarray(pip_all[cs_snp_idx])
+        cs['pip_cs'] = np.asarray(pip_cs[cs_snp_idx])
         
         # Check for duplicated SNPs across credible sets
         n_snp_cs = cs.SNPIndex.values.astype(int)
@@ -517,6 +559,49 @@ def _per_effect_log_marginal(post: PosteriorParams, prior: PriorParams, l_index:
     return jax.scipy.special.logsumexp(lbf - jnp.log(p))
 
 
+def _one_effect_log_marginal(bhat: Array, S: Array, U: Array) -> Array:
+    """Per-effect log marginal for a single effect (see _per_effect_log_marginal)."""
+    p, k = bhat.shape
+    zero = jnp.zeros(k)
+    lbf = (stats.multivariate_normal.logpdf(bhat, zero, S + U)
+         - stats.multivariate_normal.logpdf(bhat, zero, S))
+    return jax.scipy.special.logsumexp(lbf - jnp.log(p))
+
+
+@jax.jit
+def _all_effect_log_marginal(post: PosteriorParams, prior: PriorParams) -> Array:
+    """Vectorized `_per_effect_log_marginal` over all L effects -> (L,) array.
+
+    Compiles once and returns every effect's log marginal in a single call, so the
+    per-iteration null check needs only one device->host sync instead of L.
+    """
+    return jax.vmap(_one_effect_log_marginal)(post.mean_b, post.var_b, prior.var_b)
+
+
+@jax.jit
+def _apply_null_kill(
+    prior: PriorParams, post: PosteriorParams, kill: Array
+) -> Tuple[PriorParams, PosteriorParams]:
+    """Zero out every effect flagged in the boolean mask `kill` (shape (L,)).
+
+    Reproduces the per-effect `.at[l].set(...)` writes of the null check for all
+    flagged effects at once: V_l = eps*I, alpha_l = uniform, mean_l = 0, cov_l = eps*I.
+    """
+    L, p, k = post.mean_b.shape
+    eps_kk = jnp.eye(k) * 1e-20
+    uniform_p = jnp.ones(p) / p
+
+    prior = prior._replace(
+        var_b=jnp.where(kill[:, None, None], eps_kk, prior.var_b),
+    )
+    post = post._replace(
+        prob=jnp.where(kill[:, None], uniform_p, post.prob),
+        mean_b=jnp.where(kill[:, None, None], 0.0, post.mean_b),
+        var_b=jnp.where(kill[:, None, None, None], eps_kk, post.var_b),
+    )
+    return prior, post
+
+
 def finemap(
     Y: ArrayLike,
     X: ArrayLike,
@@ -530,6 +615,7 @@ def finemap(
     prior_covar_filter_mode: str = "trace",
     check_null_threshold: float = 0,
     check_null_method: str = "per_effect_lbf",
+    verbose: bool = False,
 ):
     """
     Perform fine-mapping inference using SCFM
@@ -563,6 +649,9 @@ def finemap(
                            "elbo_delta" (legacy patch) — full-model expected log-likelihood
                               with effect l vs without; threshold lives on the full-data scale,
                               not the per-effect SER scale.
+        verbose: If True, print per-iteration diagnostics and section timings. Default False
+                 (quiet). The per-iteration prints force device->host syncs, so leaving this
+                 off is meaningfully faster for many-iteration runs.
 
     Returns:
         SCFMResult containing posterior estimates and credible sets
@@ -615,20 +704,32 @@ def finemap(
         # mvSuSiE-style per-effect null check applied during fitting.
         # Guarded: no-op when check_null_threshold is None (preserves default behavior).
         if check_null_threshold is not None:
-            eps_kk = jnp.eye(k) * 1e-20
-            eps_pkk = jnp.tile(eps_kk, (p, 1, 1))
-            uniform_p = jnp.ones(p) / p
-            zero_pk = jnp.zeros((p, k))
-            for l in range(L):
-                # Skip effects already zeroed in a prior iteration (max_diag ~ eps).
-                if float(jnp.max(jnp.diag(prior.var_b[l]))) < 1e-15:
-                    continue
+            # max diagonal of each effect's prior covariance -> (L,), one sync.
+            max_diag = jnp.max(jnp.diagonal(prior.var_b, axis1=-2, axis2=-1), axis=1)
+            already_dead = max_diag < 1e-15
 
-                if check_null_method == "per_effect_lbf":
-                    log_marg = float(_per_effect_log_marginal(post, prior, l))
-                    keep = log_marg >= check_null_threshold
-                    diag_msg = f"logBF={log_marg:.4f}"
-                elif check_null_method == "elbo_delta":
+            if check_null_method == "per_effect_lbf":
+                # Per-effect metric is independent across effects, so the whole L-vector
+                # is computed in one jitted/vmapped call and killed in one masked write.
+                log_margs = _all_effect_log_marginal(post, prior)  # (L,)
+                kill = (~already_dead) & (log_margs < check_null_threshold)
+                kill_host = np.asarray(kill)
+                if kill_host.any():
+                    prior, post = _apply_null_kill(prior, post, kill)
+                    if verbose:
+                        killed = [int(i) for i in np.nonzero(kill_host)[0]]
+                        print(f"  [null-check/per_effect_lbf] iter={train_iter} killed effects {killed}")
+            elif check_null_method == "elbo_delta":
+                # Legacy path: order-dependent (each test sees prior kills), kept as a
+                # sequential loop to preserve exact behavior.
+                eps_kk = jnp.eye(k) * 1e-20
+                eps_pkk = jnp.tile(eps_kk, (p, 1, 1))
+                uniform_p = jnp.ones(p) / p
+                zero_pk = jnp.zeros((p, k))
+                dead_host = np.asarray(already_dead)
+                for l in range(L):
+                    if dead_host[l]:
+                        continue
                     logL_full = float(expected_loglikelihood(Y, X, post, prior))
                     prior_probe = prior._replace(var_b=prior.var_b.at[l].set(eps_kk))
                     post_probe = post._replace(
@@ -638,21 +739,15 @@ def finemap(
                     )
                     logL_null = float(expected_loglikelihood(Y, X, post_probe, prior_probe))
                     delta = logL_full - logL_null
-                    keep = delta >= check_null_threshold
-                    diag_msg = f"Δlogl={delta:.4f}"
-                else:
-                    raise ValueError(
-                        f"check_null_method must be 'per_effect_lbf' or 'elbo_delta', got {check_null_method}"
-                    )
-
-                if not keep:
-                    prior = prior._replace(var_b=prior.var_b.at[l].set(eps_kk))
-                    post = post._replace(
-                        prob=post.prob.at[l].set(uniform_p),
-                        mean_b=post.mean_b.at[l].set(zero_pk),
-                        var_b=post.var_b.at[l].set(eps_pkk),
-                    )
-                    print(f"  [null-check/{check_null_method}] iter={train_iter} effect={l} killed ({diag_msg} < {check_null_threshold})")
+                    if delta < check_null_threshold:
+                        prior = prior_probe
+                        post = post_probe
+                        if verbose:
+                            print(f"  [null-check/elbo_delta] iter={train_iter} effect={l} killed (Δlogl={delta:.4f} < {check_null_threshold})")
+            else:
+                raise ValueError(
+                    f"check_null_method must be 'per_effect_lbf' or 'elbo_delta', got {check_null_method}"
+                )
 
         # Track timing
         iter_end = time.time()
@@ -660,42 +755,47 @@ def finemap(
         total_iter_time += iter_time
 
         # Report progress
-        print(f"iteration: {train_iter}, time: {iter_time:.4f}s, prior: {prior}")
-        print(f"ELBO[{train_iter}] = {cur_elbo}")
+        if verbose:
+            print(f"iteration: {train_iter}, time: {iter_time:.4f}s, prior: {prior}")
+            print(f"ELBO[{train_iter}] = {cur_elbo}")
 
         # Check for convergence
         if jnp.fabs(cur_elbo - elbo) < tol:
-            print(f"ELBO has converged. ELBO at the last iteration: {cur_elbo}")
+            if verbose:
+                print(f"ELBO has converged. ELBO at the last iteration: {cur_elbo}")
             break
 
         # Update for next iteration
         elbo = cur_elbo
 
     # Report timing summary
-    print(f"Total iteration time: {total_iter_time:.4f}s, Average: {total_iter_time/(train_iter+1):.4f}s per iteration")
-    
+    if verbose:
+        print(f"Total iteration time: {total_iter_time:.4f}s, Average: {total_iter_time/(train_iter+1):.4f}s per iteration")
+
     # Reorder effects by magnitude
     reorder_start = time.time()
     l_order = jnp.arange(L)
     if not no_reorder:
         prior, post, l_order = _reorder_l(prior, post)
     reorder_time = time.time() - reorder_start
-    print(f"Reordering time: {reorder_time:.4f}s")
+    if verbose:
+        print(f"Reordering time: {reorder_time:.4f}s")
 
     # Apply prior covariance filtering if threshold is provided
     if prior_covar_filter is not None:
         # Handle both multivariate (scFM) and univariate (SuSiE) cases
         # prior.var_b is (L, k, k) for both cases
+        diag = jnp.diagonal(prior.var_b, axis1=-2, axis2=-1)  # (L, k)
         if k == 1:
             # Univariate case (SuSiE): var_b is (L, 1, 1), extract scalars
-            norms = jnp.array([prior.var_b[l, 0, 0] for l in range(L)])
+            norms = diag[:, 0]
         elif prior_covar_filter_mode == "max_diag":
             # Max-diagonal mode: use max(diag(prior.var_b[l]))
             # Avoids penalizing cell-type-specific effects
-            norms = jnp.array([jnp.max(jnp.diag(prior.var_b[l])) for l in range(L)])
+            norms = jnp.max(diag, axis=1)
         else:
             # Default trace mode: use trace(prior.var_b[l])
-            norms = jnp.array([jnp.trace(prior.var_b[l]) for l in range(L)])
+            norms = jnp.sum(diag, axis=1)
 
         log_norms = jnp.log10(norms)
 
@@ -705,11 +805,12 @@ def finemap(
         # Find effects that pass the threshold
         valid_effects = jnp.where(log_norm_diff <= prior_covar_filter)[0]
 
-        mode_str = "univariate (SuSiE)" if k == 1 else f"multivariate (scFM, {prior_covar_filter_mode})"
-        print(f"Prior covariance filtering ({mode_str}): keeping {len(valid_effects)} out of {L} effects")
-        print(f"Log norm differences: {log_norm_diff}")
-        print(f"Threshold: norm_lj < 1/{int(10**prior_covar_filter)} norm_l1")
-        
+        if verbose:
+            mode_str = "univariate (SuSiE)" if k == 1 else f"multivariate (scFM, {prior_covar_filter_mode})"
+            print(f"Prior covariance filtering ({mode_str}): keeping {len(valid_effects)} out of {L} effects")
+            print(f"Log norm differences: {log_norm_diff}")
+            print(f"Threshold: norm_lj < 1/{int(10**prior_covar_filter)} norm_l1")
+
         # Filter prior and posterior parameters
         prior = prior._replace(var_b=prior.var_b[valid_effects])
         post = post._replace(
@@ -732,7 +833,8 @@ def finemap(
         seed=12345,
     )
     cs_time = time.time() - cs_start
-    print(f"Credible set computation time: {cs_time:.4f}s")
+    if verbose:
+        print(f"Credible set computation time: {cs_time:.4f}s")
 
     # Calculate LFSR (local false sign rate)
     lfsr_start = time.time()
@@ -746,7 +848,7 @@ def finemap(
         # Process LFSR for SNPs in credible sets
         snp_lfsr = pd.DataFrame({"SNPIndex": cs["SNPIndex"].unique()})
         snp_indices = snp_lfsr["SNPIndex"].to_numpy()
-        matched_rows = jnp.array([min_lfsr[i] for i in snp_indices])
+        matched_rows = min_lfsr[jnp.asarray(snp_indices)]
         column_names = [f"celltype{i}" for i in range(1, k + 1)]
         matched_rows_df = pd.DataFrame(matched_rows, columns=column_names)
         snp_lfsr = pd.concat([snp_lfsr, matched_rows_df], axis=1)
@@ -768,7 +870,8 @@ def finemap(
         cs_lfsr = pd.DataFrame(columns=["CSIndex"] + [f"celltype{i}" for i in range(1, k + 1)])
     
     lfsr_time = time.time() - lfsr_start
-    print(f"LFSR computation time: {lfsr_time:.4f}s")
+    if verbose:
+        print(f"LFSR computation time: {lfsr_time:.4f}s")
     
     # Return final results    
     return SCFMResult(prior, post, pip_all, pip_cs, cs, full_alphas, elbo, elbo_increase, l_order, min_lfsr, snp_lfsr, cs_lfsr)
