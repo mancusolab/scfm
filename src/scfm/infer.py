@@ -533,6 +533,47 @@ def _compute_clfsr(post: PosteriorParams) -> Array:
     return jnp.minimum(sf, cdf)
 
 
+def active_cell_types(prior_var_b: ArrayLike, threshold: float = None) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Identify the cell types in which each effect is active.
+
+    For effect l with prior effect covariance V_l (k x k), let u_1 be the leading
+    eigenvector of V_l. The loading of cell type i is p_i = u_1[i]^2, normalised to
+    sum to one over cell types, and cell type i is active when p_i >= threshold.
+
+    Args:
+        prior_var_b: Prior effect covariances, shape (L, k, k) or (k, k); for a fit
+            returned by `finemap` this is `result.prior.var_b`, where row l is the
+            effect with CSIndex l + 1.
+        threshold: Loading at or above which a cell type is active. Default 1 / (2k),
+            half of the loading each cell type has under a fully shared effect.
+
+    Returns:
+        p: Loadings p_i, shape (L, k); each row sums to one.
+        active: Boolean array, shape (L, k); True where the cell type is active.
+
+    The loadings only describe effects that carry signal. An effect removed by the
+    null check has V_l = eps * I, whose leading eigenvector is arbitrary, so read the
+    result only for effects that form a credible set.
+    """
+    var_b = np.asarray(prior_var_b, dtype=float)
+    if var_b.ndim == 2:
+        var_b = var_b[np.newaxis]
+    if var_b.ndim != 3 or var_b.shape[-1] != var_b.shape[-2]:
+        raise ValueError(f"prior_var_b must have shape (L, k, k) or (k, k), got {var_b.shape}")
+    k = var_b.shape[-1]
+    if threshold is None:
+        threshold = 1.0 / (2.0 * k)
+
+    # eigh returns eigenvalues in ascending order, so the last column is u_1
+    _, eigvecs = np.linalg.eigh(var_b)
+    p = eigvecs[..., -1] ** 2
+    total = p.sum(axis=-1, keepdims=True)
+    p = np.divide(p, total, out=np.zeros_like(p), where=total > 0)
+
+    return p, p >= threshold
+
+
 # Function to check if precompilation has been done
 def _check_precompilation():
     import os
