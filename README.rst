@@ -14,7 +14,7 @@ vary across cell types.
 `Cell-type activity <https://mancusolab.github.io/scfm/#api--active-cell-types>`_ ·
 `Citation <https://mancusolab.github.io/scfm/#cite>`_
 
-.. image:: docs/_static/scfm-model-overview.png
+.. image:: https://raw.githubusercontent.com/mancusolab/scfm/main/docs/_static/scfm-model-overview.png
    :alt: scFM models expression as a sum of single effects and identifies credible sets and active cell types.
 
 What scFM reports
@@ -31,15 +31,18 @@ What scFM reports
 Installation
 ------------
 
-Install scFM from GitHub in a fresh Python environment. The package requires
-Python 3.9 or later. The commands below install scFM and its dependencies,
-including pandas.
+In an existing `uv <https://docs.astral.sh/uv/>`_ project, install scFM
+from GitHub with Python 3.9 or later.
 
 .. code-block:: bash
 
-   git clone https://github.com/mancusolab/scfm.git
-   cd scfm
-   python -m pip install -r requirements.txt .
+   uv add git+https://github.com/mancusolab/scfm.git
+
+The distribution is named ``scfm-qtl``. Use ``scfm`` in Python.
+
+.. code-block:: python
+
+   from scfm.infer import finemap, active_cell_types
 
 For each gene, prepare a donor-by-variant genotype matrix and a donor-by-cell-type
 expression matrix with donors in the same order. See the
@@ -77,4 +80,4 @@ This work is developed jointly by `Mancuso Lab`_ and `Gazal Lab`_. Feel free to 
 .. _Mancuso Lab: https://mancusolab.github.io/
 .. _Gazal Lab: https://gazal-lab.org/
 
-scFM is distributed under the `MIT license <LICENSE>`_.
+scFM is distributed under the `MIT license <https://github.com/mancusolab/scfm/blob/main/LICENSE>`_.
