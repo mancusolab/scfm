@@ -1,115 +1,77 @@
-.. These are examples of badges you might want to add to your README:
-   please update the URLs accordingly
-
-.. image:: https://img.shields.io/badge/Docs-Available-brightgreen
-    :alt: Documentation-webpage
-    :target: https://mancusolab.github.io/scfm/
-
-.. image:: https://img.shields.io/pypi/v/scfm.svg
-    :alt: PyPI-Server
-    :target: https://pypi.org/project/scfm/
-
-.. image:: https://img.shields.io/github/stars/mancusolab/scfm?style=social
-    :alt: Github
-    :target: https://github.com/mancusolab/scfm
-
-.. image:: https://img.shields.io/badge/License-MIT-yellow.svg
-    :alt: License
-    :target: https://opensource.org/licenses/MIT
-
-.. image:: https://img.shields.io/badge/%F0%9F%A5%9A-Hatch-4051b5.svg
-    :alt: Project generated with Hatch
-    :target: https://github.com/pypa/hatch
-
+scFM
 ====
-scfm
-====
-``scfm`` is a Python library to perform molQTL fine-mapping across multiple cell types in single cell data.
+
+**Joint fine-mapping of molecular QTLs across cell types**
+
+scFM uses matched donor genotypes and single-cell expression data to identify
+candidate regulatory variants and the cell types in which each genetic effect
+is active. For each gene, scFM models expression across cell types as a sum of
+single effects. Each effect selects one variant and allows its effect size to
+vary across cell types.
+
+`Documentation <https://mancusolab.github.io/scfm/>`_ ·
+`Python API <https://mancusolab.github.io/scfm/#api>`_ ·
+`Cell-type activity <https://mancusolab.github.io/scfm/#api--active-cell-types>`_ ·
+`Citation <https://mancusolab.github.io/scfm/#cite>`_
 
 .. image:: docs/_static/scfm-model-overview.png
-    :alt: SCFM model overview showing the sum of single effects and inference of credible sets and cell-type activity.
+   :alt: scFM models expression as a sum of single effects and identifies credible sets and active cell types.
 
+What scFM reports
+-----------------
 
-|Installation|_ | |Example|_ | |Notes|_ | |Version|_ | |Support|_ | |Other Software|_
-
-=================
-
-.. _Installation:
-.. |Installation| replace:: **Installation**
+* **Variant fine-mapping.** ``finemap`` estimates posterior inclusion
+  probabilities (PIPs) for individual variants and constructs credible sets
+  for the underlying signals.
+* **Cell-type activity.** For each effect with a retained credible set,
+  ``active_cell_types`` uses the fitted effect covariance to calculate
+  cell-type loadings and identify active cell types. An effect can be shared
+  across all cell types, shared by a subset, or specific to one.
 
 Installation
-============
-Users can download the latest repository and then use ``pip``:
+------------
 
-.. code:: bash
+Install scFM from GitHub in a fresh Python environment. The package requires
+Python 3.9 or later. The commands below install scFM and its dependencies,
+including pandas.
 
-    git clone https://github.com/mancusolab/scfm.git
-    cd scfm
-    pip install .
+.. code-block:: bash
 
-.. _Example:
-.. |Example| replace:: **Example**
+   git clone https://github.com/mancusolab/scfm.git
+   cd scfm
+   python -m pip install -r requirements.txt .
 
-Get Started with Example
-========================
-TBD
+For each gene, prepare a donor-by-variant genotype matrix and a donor-by-cell-type
+expression matrix with donors in the same order. See the
+`finemap reference <https://mancusolab.github.io/scfm/#api--finemap>`_ for input
+dimensions and model parameters, and the
+`fit diagnostics <https://mancusolab.github.io/scfm/#api--fit-diagnostics>`_
+for guidance on checking convergence.
 
-.. _Notes:
-.. |Notes| replace:: **Notes**
+Citing scFM
+-----------
 
-Notes
-=====
-* ``scfm`` uses `JAX <https://github.com/google/jax>`_ with `Just In Time  <https://jax.readthedocs.io/en/latest/jax-101/02-jitting.html>`_ compilation to achieve high-speed computation. However, there are some `issues <https://github.com/google/jax/issues/5501>`_ for JAX with Mac M1 chip. To solve this, users need to initiate conda using `miniforge <https://github.com/conda-forge/miniforge>`_, and then install ``scfm`` using ``pip`` in the desired environment.
+If you use scFM in your research, please cite the following preprint.
 
-.. _Version:
-.. |Version| replace:: **Version**
-
-Version History
-===============
-TBD
-
-.. _Support:
-.. |Support| replace:: **Support**
-
+   Xinyue Rui, Zeyun Lu, Zixuan Eleanor Zhang, Yifei Dai, Nicholas Mancuso
+   & Steven Gazal. **Joint fine-mapping of single-cell eQTLs resolves
+   disease-relevant regulatory sharing.** *bioRxiv* (2026).
 
 Support
-=======
+-------
 
-Please report any bugs or feature requests in the `Issue Tracker <https://github.com/mancusolab/scfm/issues>`_.
-If users have any questions or comments, please contact Camellia Rui (crui@usc.edu) and Nicholas Mancuso (nmancuso@usc.edu).
+Report bugs and request features in the
+`issue tracker <https://github.com/mancusolab/scfm/issues>`_.
+For questions, contact `Camellia Rui <mailto:crui@usc.edu>`_ or
+`Nicholas Mancuso <mailto:nmancuso@usc.edu>`_.
 
-.. _OtherSoftware:
-.. |Other Software| replace:: **Other Software**
+Related software
+----------------
 
-Other Software
-==============
+Other `Mancuso Lab <https://www.mancusolab.com/>`_ tools include
+`SuShiE <https://github.com/mancusolab/sushie>`_ for multi-ancestry fine-mapping,
+`jaxQTL <https://github.com/mancusolab/jaxqtl>`_ for count-based eQTL mapping,
+and `PerturbVI <https://github.com/mancusolab/perturbvi>`_ for learning gene
+programs from perturbation screens.
 
-Feel free to use other software developed by `Mancuso Lab <https://www.mancusolab.com/>`_:
-
-* `SuShiE <https://github.com/mancusolab/sushie>`_: a Bayesian fine-mapping framework for molecular QTL data across multiple ancestries.
-
-* `GiddyUp <https://github.com/mancusolab/giddyup>`_: a Python library to compute p-values of scores computed under exponential family models using saddlepoint approximation of the sampling distribution.
-
-* `MA-FOCUS <https://github.com/mancusolab/ma-focus>`_: a Bayesian fine-mapping framework using `TWAS <https://www.nature.com/articles/ng.3506>`_ statistics across multiple ancestries to identify the causal genes for complex traits.
-
-* `SuSiE-PCA <https://github.com/mancusolab/susiepca>`_: a scalable Bayesian variable selection technique for sparse principal component analysis
-
-* `twas_sim <https://github.com/mancusolab/twas_sim>`_: a Python software to simulate `TWAS <https://www.nature.com/articles/ng.3506>`_ statistics.
-
-* `FactorGo <https://github.com/mancusolab/factorgo>`_: a scalable variational factor analysis model that learns pleiotropic factors from GWAS summary statistics.
-
-* `HAMSTA <https://github.com/tszfungc/hamsta>`_: a Python software to  estimate heritability explained by local ancestry data from admixture mapping summary statistics.
-
----------------------
-
-.. _license:
-
-``scfm`` is distributed under the terms of the `MIT <https://spdx.org/licenses/MIT.html>`_ license.
-
-
----------------------
-
-.. _hatch-notes:
-
-This project has been set up using Hatch. For details and usage
-information on Hatch see https://github.com/pypa/hatch.
+scFM is distributed under the `MIT license <LICENSE>`_.
