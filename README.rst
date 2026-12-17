@@ -14,6 +14,9 @@ vary across cell types.
 `Cell-type activity <https://mancusolab.github.io/scfm/#api--active-cell-types>`_ ·
 `Citation <https://mancusolab.github.io/scfm/#cite>`_
 
+**Research groups at USC** · `Mancuso Lab <https://mancusolab.github.io/>`_ ·
+`Gazal Lab <https://gazal-lab.org/>`_
+
 .. image:: docs/_static/scfm-model-overview.png
    :alt: scFM models expression as a sum of single effects and identifies credible sets and active cell types.
 
@@ -68,7 +71,7 @@ For questions, contact `Camellia Rui <mailto:crui@usc.edu>`_ or
 Related software
 ----------------
 
-Other `Mancuso Lab <https://www.mancusolab.com/>`_ tools include
+Related tools include
 `SuShiE <https://github.com/mancusolab/sushie>`_ for multi-ancestry fine-mapping,
 `jaxQTL <https://github.com/mancusolab/jaxqtl>`_ for count-based eQTL mapping,
 and `PerturbVI <https://github.com/mancusolab/perturbvi>`_ for learning gene
