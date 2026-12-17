@@ -23,10 +23,10 @@ pre,code{font:13.4px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;backgro
 <p><strong>Variant fine-mapping.</strong> <a href="#api--finemap"><code>finemap</code></a> reports posterior inclusion probabilities (PIPs) for individual variants and credible sets for the underlying signals.</p>
 <p><strong>Cell-type activity.</strong> For each effect with a retained credible set, <a href="#api--active-cell-types"><code>active_cell_types</code></a> uses the fitted effect covariance to identify active cell types. The resulting pattern shows whether the effect is shared across all cell types, shared by a subset, or specific to one.</p>
 <h2 id="index--installation">Installation</h2>
-<p>In an existing <a href="https://docs.astral.sh/uv/">uv</a> project, install scFM from GitHub with Python 3.9 or later.</p>
-<pre><code class="language-bash">uv add git+https://github.com/mancusolab/scfm.git
+<p>In an existing <a href="https://docs.astral.sh/uv/">uv</a> project, install scFM from PyPI with Python 3.9 or later.</p>
+<pre><code class="language-bash">uv add scfm-qtl
 </code></pre>
-<p>The distribution is named <code>scfm-qtl</code>. Use <code>scfm</code> in Python.</p>
+<p>The <a href="https://pypi.org/project/scfm-qtl/">scfm-qtl</a> package uses the import name <code>scfm</code> in Python.</p>
 <pre><code class="language-python">from scfm.infer import finemap, active_cell_types
 </code></pre>
 <h2 id="index--tutorials">Tutorials</h2><h2 id="index--support">Support</h2>
