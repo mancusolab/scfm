@@ -32,13 +32,14 @@ Installation
 ------------
 
 In an existing `uv <https://docs.astral.sh/uv/>`_ project, install scFM
-from GitHub with Python 3.9 or later.
+from PyPI with Python 3.9 or later.
 
 .. code-block:: bash
 
-   uv add git+https://github.com/mancusolab/scfm.git
+   uv add scfm-qtl
 
-The distribution is named ``scfm-qtl``. Use ``scfm`` in Python.
+The `scfm-qtl <https://pypi.org/project/scfm-qtl/>`_ package uses the import name
+``scfm`` in Python.
 
 .. code-block:: python
 
